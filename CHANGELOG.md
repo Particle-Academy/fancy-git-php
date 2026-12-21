@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `InvalidArgument`. **What to do:** upgrade. If you passed paths relative to a
   directory above the one you gave `GitRepository`, pass them relative to that
   directory instead.
+- **Error redaction could hand back the secret it was meant to hide.** On
+  hostile text in a git or server message, one redaction pattern backtracked
+  until PCRE gave up, and `GitException` then kept the original message,
+  credentials included. Every pattern is now linear, and if PCRE still cannot
+  finish (for example under a very low `pcre.backtrack_limit`), the whole
+  message becomes `GitException::UNSCANNED` instead. What is redacted on normal
+  text is unchanged. **What to do:** upgrade; nothing else.
 
 ### Fixed
 

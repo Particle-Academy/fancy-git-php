@@ -8,6 +8,9 @@ use RuntimeException;
 
 final class GitException extends RuntimeException
 {
+    /** What redact() returns when PCRE could not finish scanning a message. */
+    public const UNSCANNED = '[REDACTED: the message could not be scanned for credentials]';
+
     public function __construct(
         public readonly GitErrorCode $errorCode,
         string $message,
@@ -41,25 +44,33 @@ final class GitException extends RuntimeException
      *
      * Kept identical to `redactSecrets()` in fancy-git-js; both suites read the
      * same `tests/fixtures/redaction-cases.json`.
+     *
+     * The text comes from git and from remote servers, so every pattern is linear
+     * and gives back nothing it has consumed (possessive quantifiers): a pattern
+     * that backtracks is a way to hang the caller, or to make PCRE give up. And if
+     * PCRE gives up anyway (a host's tiny pcre.backtrack_limit, say), the message
+     * is replaced whole with UNSCANNED. Returning it unredacted is never an option.
      */
     public static function redact(string $message): string
     {
         $patterns = [
             // Credential headers: keep the header name and auth scheme, drop the value.
-            '/\b((?:proxy-)?authorization\s*:\s*(?:(?:bearer|basic|token)\s+)?)[^\s,;\'"]+/i' => '${1}[REDACTED]',
-            '/\b((?:private|job|deploy)-token\s*:\s*)[^\s,;\'"]+/i' => '${1}[REDACTED]',
+            '/\b((?:proxy-)?authorization\s*+:\s*+(?:(?:bearer|basic|token)\s++)?)[^\s,;\'"]++/i' => '${1}[REDACTED]',
+            '/\b((?:private|job|deploy)-token\s*+:\s*+)[^\s,;\'"]++/i' => '${1}[REDACTED]',
             // A credential in a query string or an assignment: private_token=, access_token=, password=, client_secret=.
-            '/\b([\w-]*(?:token|password|passwd|secret)=)[^\s&#,;\'"]+/i' => '${1}[REDACTED]',
+            // Only the key's last word is matched. The `[\w-]*` prefix this once had
+            // was kept in the output anyway, and was quadratic on "a-a-a-...".
+            '/((?:token|password|passwd|secret)=)[^\s&#,;\'"]++/i' => '${1}[REDACTED]',
             // Host-issued token shapes, wherever they appear.
-            '/gh[pousr]_[A-Za-z0-9_]{20,}/' => '[REDACTED]',
-            '/github_pat_[A-Za-z0-9_]{20,}/' => '[REDACTED]',
-            '/gl(?:pat|oas|dt|rtr|rt|cbt|ptt|ft|imt|agent|wt|soat|ffct)-[A-Za-z0-9_-]{20,}/' => '[REDACTED]',
+            '/gh[pousr]_[A-Za-z0-9_]{20,}+/' => '[REDACTED]',
+            '/github_pat_[A-Za-z0-9_]{20,}+/' => '[REDACTED]',
+            '/gl(?:pat|oas|dt|rtr|rt|cbt|ptt|ft|imt|agent|wt|soat|ffct)-[A-Za-z0-9_-]{20,}+/' => '[REDACTED]',
             // A bearer value outside a header, when it looks like a credential rather than a word.
-            '/\b(bearer\s+)(?=[A-Za-z0-9._~+\/-]*\d)[A-Za-z0-9._~+\/-]{16,}=*/i' => '${1}[REDACTED]',
+            '/\b(bearer\s++)(?=[A-Za-z0-9._~+\/-]*\d)[A-Za-z0-9._~+\/-]{16,}+=*+/i' => '${1}[REDACTED]',
             // Userinfo in a URL: https://user:secret@host.
-            '/https?:\/\/[^\/@\s]+@/' => '[REDACTED]',
+            '/https?:\/\/[^\/@\s]++@/' => '[REDACTED]',
         ];
 
-        return preg_replace(array_keys($patterns), array_values($patterns), $message) ?? $message;
+        return preg_replace(array_keys($patterns), array_values($patterns), $message) ?? self::UNSCANNED;
     }
 }

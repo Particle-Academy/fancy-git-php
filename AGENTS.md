@@ -65,5 +65,9 @@ $proposal = $repository->stage(['README.md'], propose: true);
 - **`diff()` stays inside the repository.** A ref or path that is absolute
   outside the repository directory, or climbs out of it with `..`, throws
   `InvalidArgument`.
+- **A proposal never shows a credential.** A remote URL in a proposal has its
+  userinfo (http/https) or password (other schemes) removed, so replaying a
+  proposal does not carry the credential. Use a named remote or a credential
+  helper.
 - The PHP core has no `commit` method; the Node package
   (`@particle-academy/fancy-git`) does.

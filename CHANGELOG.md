@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finish (for example under a very low `pcre.backtrack_limit`), the whole
   message becomes `GitException::UNSCANNED` instead. What is redacted on normal
   text is unchanged. **What to do:** upgrade; nothing else.
+- **A proposal repeated a credential written into a remote URL.** `fetch()`,
+  `pull()` and `push()` with `propose: true` put the remote, as given, into the
+  proposal's `arguments` and `summary`, so `https://user:token@host/...` reached
+  whatever showed, logged or forwarded the proposal. The proposal now carries the
+  URL without its credential: no userinfo on an http(s) URL, no password on any
+  other scheme, and known token shapes redacted. Running the operation still uses
+  the remote exactly as given. **What to do:** upgrade. A proposal built from a
+  credential URL no longer replays with that credential; use a named remote or a
+  git credential helper instead of a credential in the URL.
 
 ### Fixed
 

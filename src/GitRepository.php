@@ -185,7 +185,9 @@ final class GitRepository
     {
         self::assertSafeRemote($remote);
         if ($propose) {
-            return new OperationProposal('fetch', ['remote' => $remote], "Fetch {$remote}");
+            $shown = self::scrubRemote($remote);
+
+            return new OperationProposal('fetch', ['remote' => $shown], "Fetch {$shown}");
         }
         $this->git(['fetch', '--progress', $remote], $timeout);
 
@@ -201,7 +203,7 @@ final class GitRepository
             self::assertNotOption($branch, 'branch');
         }
         if ($propose) {
-            return new OperationProposal('pull', ['remote' => $remote, 'branch' => $branch], 'Pull remote changes');
+            return new OperationProposal('pull', ['remote' => $remote === null ? null : self::scrubRemote($remote), 'branch' => $branch], 'Pull remote changes');
         }
         $args = ['pull', '--ff-only'];
         foreach ([$remote, $branch] as $value) {
@@ -221,7 +223,9 @@ final class GitRepository
             self::assertNotOption($branch, 'branch');
         }
         if ($propose) {
-            return new OperationProposal('push', ['remote' => $remote, 'branch' => $branch], "Push to {$remote}");
+            $shown = self::scrubRemote($remote);
+
+            return new OperationProposal('push', ['remote' => $shown, 'branch' => $branch], "Push to {$shown}");
         }
         $args = ['push', '--progress', $remote];
         if ($branch !== null) {
@@ -285,6 +289,34 @@ final class GitRepository
         if (str_starts_with($value, '-')) {
             throw new GitException(GitErrorCode::InvalidArgument, "Refusing {$label} that resembles a command-line option: {$value}");
         }
+    }
+
+    /**
+     * A remote as a proposal may show it. A proposal is made to be shown, logged
+     * and passed between agents, so it never carries a credential: userinfo is
+     * dropped from an http(s) URL (a lone user there is often a token), a password
+     * is dropped from any other scheme's URL (`ssh://git@host` keeps its user),
+     * and redact() removes the shapes it knows, such as `access_token=`.
+     * String functions only, so no input can make this slow.
+     */
+    private static function scrubRemote(string $remote): string
+    {
+        $scheme = strpos($remote, '://');
+        if ($scheme !== false && preg_match('/^[A-Za-z][A-Za-z0-9+.-]*$/', substr($remote, 0, $scheme)) === 1) {
+            $start = $scheme + 3;
+            $end = strcspn($remote, '/?#', $start) + $start;
+            $authority = substr($remote, $start, $end - $start);
+            $at = strrpos($authority, '@');
+            if ($at !== false) {
+                $userinfo = substr($authority, 0, $at);
+                $http = in_array(strtolower(substr($remote, 0, $scheme)), ['http', 'https'], true);
+                $colon = strpos($userinfo, ':');
+                $kept = $http ? '' : ($colon === false ? $userinfo.'@' : substr($userinfo, 0, $colon).'@');
+                $remote = substr($remote, 0, $start).$kept.substr($authority, $at + 1).substr($remote, $end);
+            }
+        }
+
+        return GitException::redact($remote);
     }
 
     /**

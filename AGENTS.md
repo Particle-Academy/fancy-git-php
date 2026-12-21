@@ -62,5 +62,8 @@ $proposal = $repository->stage(['README.md'], propose: true);
 - **Option-shaped input is refused.** A ref or remote starting with `-`, or a
   remote using a command-executing transport helper, throws `InvalidArgument`
   rather than reaching git.
+- **`diff()` stays inside the repository.** A ref or path that is absolute
+  outside the repository directory, or climbs out of it with `..`, throws
+  `InvalidArgument`.
 - The PHP core has no `commit` method; the Node package
   (`@particle-academy/fancy-git`) does.

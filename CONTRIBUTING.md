@@ -21,6 +21,9 @@ works in this repo.
 - Refs and remotes can come from an untrusted caller. A value git would parse as
   an option (leading `-`), or a remote using a command-executing transport
   helper, is refused with `InvalidArgument` before it reaches git.
+- `diff()` always passes `--date-order`. It changes nothing in a diff, but
+  `git diff --no-index` rejects it, and git falls into that mode by itself when
+  two arguments point outside the repository. Do not remove it.
 - POSIX runs go through Symfony Process; on Windows the program is started
   directly with `proc_open`, so no `cmd.exe` is involved.
 - The core has no GitHub, GitLab or Bitbucket client; those are separate adapter

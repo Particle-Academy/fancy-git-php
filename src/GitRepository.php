@@ -126,17 +126,25 @@ final class GitRepository
     /** @return array{patch:string,files:list<string>} */
     public function diff(?string $from = null, ?string $to = null, bool $staged = false, array $paths = [], ?float $timeout = null): array
     {
-        $args = ['diff', '--no-ext-diff', '--binary'];
+        // --date-order changes nothing in a diff, but `git diff --no-index` rejects
+        // it. git switches to that mode by itself when two arguments point outside
+        // the repository, which would make this method a way to read any file on the
+        // machine, so the option pins every call to the repository.
+        $args = ['diff', '--no-ext-diff', '--binary', '--date-order'];
         if ($staged) {
             $args[] = '--cached';
         }
         foreach ([$from, $to] as $ref) {
             if ($ref !== null) {
                 self::assertNotOption($ref, 'diff ref');
+                $this->assertInsideDirectory($ref, 'diff ref');
                 $args[] = $ref;
             }
         }
         if ($paths !== []) {
+            foreach ($paths as $path) {
+                $this->assertInsideDirectory((string) $path, 'diff path');
+            }
             array_push($args, '--', ...$paths);
         }
         $patch = $this->git($args, $timeout);
@@ -277,6 +285,51 @@ final class GitRepository
         if (str_starts_with($value, '-')) {
             throw new GitException(GitErrorCode::InvalidArgument, "Refusing {$label} that resembles a command-line option: {$value}");
         }
+    }
+
+    /**
+     * A diff argument naming a file outside the repository directory is refused
+     * before git sees it. Lexical only: absolute paths, and `..` segments that climb
+     * out of the directory. A ref never has either (`main..feature` is one segment),
+     * so refs pass. git refuses the rest itself, now that diff cannot leave the
+     * repository.
+     */
+    private function assertInsideDirectory(string $value, string $label): void
+    {
+        $windows = PHP_OS_FAMILY === 'Windows';
+        $base = self::segments($this->directory);
+        $absolute = str_starts_with($value, '/') || str_starts_with($value, '\\') || preg_match('/^[A-Za-z]:/', $value) === 1;
+        $target = $absolute ? self::segments($value) : self::segments($this->directory.'/'.$value);
+
+        $inside = $target !== null && $base !== null && count($target) >= count($base);
+        for ($i = 0; $inside && $i < count($base); $i++) {
+            $inside = $windows ? strcasecmp($base[$i], $target[$i]) === 0 : $base[$i] === $target[$i];
+        }
+        if (! $inside) {
+            throw new GitException(GitErrorCode::InvalidArgument, "Refusing {$label} outside the repository: {$value}");
+        }
+    }
+
+    /** @return list<string>|null the path's segments with `.` and `..` resolved, or null if `..` climbs above the root */
+    private static function segments(string $path): ?array
+    {
+        $segments = [];
+        foreach (preg_split('/[\\\\\/]+/', $path) ?: [] as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                if ($segments === []) {
+                    return null;
+                }
+                array_pop($segments);
+
+                continue;
+            }
+            $segments[] = $segment;
+        }
+
+        return $segments;
     }
 
     /**

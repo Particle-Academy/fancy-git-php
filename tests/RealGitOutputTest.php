@@ -658,6 +658,167 @@ test('diff still takes paths and refs inside the repository', function () {
     self::assertSame(['sub/a.txt'], $git->diff('HEAD', paths: ['.'])['files']);
 });
 
+// ------------------------------------- programs the repository's own config names
+
+/** A shell command for a config value or a hook that leaves $marker behind when it runs. */
+function plant(string $marker): string
+{
+    return "echo ran > '".str_replace('\\', '/', $marker)."'";
+}
+
+function plantHook(string $repo, string $name, string $marker): void
+{
+    $hooks = $repo.DIRECTORY_SEPARATOR.'.git'.DIRECTORY_SEPARATOR.'hooks';
+    if (! is_dir($hooks)) {
+        mkdir($hooks);
+    }
+    file_put_contents($hooks.DIRECTORY_SEPARATOR.$name, "#!/bin/sh\n".plant($marker)."\n");
+    chmod($hooks.DIRECTORY_SEPARATOR.$name, 0755);
+}
+
+test('reads run no program the repository config names', function () {
+    $repo = $this->repo('app');
+    $this->write($repo, 'a.txt', "1\n");
+    $this->write($repo, '.gitattributes', "*.txt diff=evil\n");
+    $this->git($repo, ['add', '.']);
+    $this->commit($repo, 'first');
+    $this->write($repo, 'a.txt', "2\n");
+    $marker = $this->root.DIRECTORY_SEPARATOR.'ran';
+    $git = new GitRepository($repo);
+
+    $cases = [
+        ['core.fsmonitor', ['status'], fn () => $git->status()],
+        ['diff.evil.textconv', ['diff'], fn () => $git->diff()],
+        ['diff.evil.command', ['diff'], fn () => $git->diff()],
+        ['diff.external', ['diff'], fn () => $git->diff()],
+    ];
+    foreach ($cases as [$key, $control, $read]) {
+        $this->git($repo, ['config', $key, plant($marker).($key === 'core.fsmonitor' ? '; false' : '; cat <')]);
+        $this->git($repo, $control, true);
+        self::assertFileExists($marker, "the control for {$key} did not fire");
+        unlink($marker);
+
+        try {
+            $read();
+        } catch (GitException) {
+            // Failing is fine. Running the program is not.
+        }
+        self::assertFileDoesNotExist($marker, $key);
+        $this->git($repo, ['config', '--unset', $key]);
+    }
+});
+
+test('log runs no signature program', function () {
+    $repo = $this->repo('app');
+    $marker = $this->root.DIRECTORY_SEPARATOR.'ran';
+    $program = $this->root.DIRECTORY_SEPARATOR.'gpg.sh';
+    file_put_contents($program, "#!/bin/sh\n".plant($marker)."\n");
+    chmod($program, 0755);
+    $tree = trim($this->git($repo, ['write-tree']));
+    $raw = $this->root.DIRECTORY_SEPARATOR.'commit';
+    file_put_contents($raw, "tree {$tree}\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n"
+        ."gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n");
+    $commit = trim($this->git($repo, ['hash-object', '-t', 'commit', '-w', $raw]));
+    $this->git($repo, ['update-ref', 'refs/heads/main', $commit]);
+    $this->git($repo, ['config', 'log.showSignature', 'true']);
+    $this->git($repo, ['config', 'gpg.program', str_replace('\\', '/', $program)]);
+    $this->git($repo, ['log'], true);
+    self::assertFileExists($marker, 'the control did not fire');
+    unlink($marker);
+
+    self::assertSame('signed', (new GitRepository($repo))->log()[0]->subject);
+    self::assertFileDoesNotExist($marker);
+});
+
+test('hooks do not run', function () {
+    $origin = $this->repo('origin');
+    $this->commit($origin, 'first');
+    $clone = $this->clone($origin, 'clone');
+    $checkout = $this->root.DIRECTORY_SEPARATOR.'post-checkout';
+    $push = $this->root.DIRECTORY_SEPARATOR.'pre-push';
+    plantHook($clone, 'post-checkout', $checkout);
+    plantHook($clone, 'pre-push', $push);
+    $this->git($clone, ['branch', 'one']);
+    $this->git($clone, ['checkout', '-q', 'one']);
+    $this->git($clone, ['push', '-q', 'origin', 'one']);
+    self::assertFileExists($checkout, 'the post-checkout control did not fire');
+    self::assertFileExists($push, 'the pre-push control did not fire');
+    unlink($checkout);
+    unlink($push);
+
+    $git = new GitRepository($clone);
+    $this->git($clone, ['branch', 'two']);
+    $git->checkout('two');
+    $git->push('origin', 'two');
+    self::assertFileDoesNotExist($checkout);
+    self::assertFileDoesNotExist($push);
+
+    // Not even when the repository points core.hooksPath at them itself.
+    $this->git($clone, ['config', 'core.hooksPath', str_replace('\\', '/', $clone.'/.git/hooks')]);
+    $this->git($clone, ['branch', 'three']);
+    $git->checkout('three');
+    $git->push('origin', 'three');
+    self::assertFileDoesNotExist($checkout);
+    self::assertFileDoesNotExist($push);
+});
+
+test('hooks run when the host asks for them', function () {
+    $repo = $this->repo('app');
+    $this->commit($repo, 'first');
+    $marker = $this->root.DIRECTORY_SEPARATOR.'post-checkout';
+    plantHook($repo, 'post-checkout', $marker);
+    $this->git($repo, ['branch', 'one']);
+
+    (new GitRepository($repo, new \FancyGit\Process\SymfonyProcessRunner(allowHooks: true)))->checkout('one');
+
+    self::assertFileExists($marker);
+});
+
+test('a configured fd remote is refused by git', function () {
+    $repo = $this->repo('app');
+    $this->git($repo, ['config', 'remote.evil.url', 'fd::17']);
+
+    try {
+        // Allowed, git waits on a descriptor that may never answer; on Windows it hangs.
+        (new GitRepository($repo))->fetch('evil', timeout: 20);
+        self::fail('fetch from an fd:: remote should fail');
+    } catch (GitException $e) {
+        self::assertStringContainsString("'fd' not allowed", $e->getMessage());
+    }
+});
+
+test('the runner adds its settings after the ones the host already passes', function () {
+    $_ENV['GIT_CONFIG_COUNT'] = '1';
+    $_ENV['GIT_CONFIG_KEY_0'] = 'user.name';
+    $_ENV['GIT_CONFIG_VALUE_0'] = 'Host';
+
+    $env = (new \FancyGit\Process\SymfonyProcessRunner)->gitEnvironment();
+    $pairs = [];
+    for ($i = 1; $i < (int) $env['GIT_CONFIG_COUNT']; $i++) {
+        $pairs[$env["GIT_CONFIG_KEY_{$i}"]] = $env["GIT_CONFIG_VALUE_{$i}"];
+    }
+
+    self::assertSame('6', $env['GIT_CONFIG_COUNT']);
+    self::assertArrayNotHasKey('GIT_CONFIG_KEY_0', $env);
+    self::assertSame([
+        'core.fsmonitor' => 'false',
+        'log.showSignature' => 'false',
+        'protocol.ext.allow' => 'never',
+        'protocol.fd.allow' => 'never',
+        'core.hooksPath' => '/dev/null',
+    ], $pairs);
+    self::assertSame('0', $env['GIT_TERMINAL_PROMPT']);
+    self::assertNotContains('core.hooksPath', (new \FancyGit\Process\SymfonyProcessRunner(allowHooks: true))->gitEnvironment());
+});
+
+test('diff asks git not to run textconv', function () {
+    $runner = new StubProcessRunner(['']);
+    (new GitRepository('.', $runner))->diff();
+
+    self::assertContains('--no-textconv', $runner->calls[0]);
+    self::assertContains('--no-ext-diff', $runner->calls[0]);
+});
+
 test('diff puts every path after a double dash', function () {
     $runner = new StubProcessRunner(['']);
     (new GitRepository('.', $runner))->diff('HEAD', paths: ['--output=pwned']);

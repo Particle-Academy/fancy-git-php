@@ -23,6 +23,13 @@ final class SymfonyProcessRunner implements ProcessRunner
 {
     private const WINDOWS_NULL = 'NUL';
 
+    /**
+     * @param  bool  $allowHooks  run the repository's hooks. Off by default, because a
+     *                            hook is a program the repository itself names. Git LFS
+     *                            needs them; turn them on only for a repository you trust.
+     */
+    public function __construct(private readonly bool $allowHooks = false) {}
+
     public function run(array $command, ?float $timeout = null): ProcessResult
     {
         $command[0] = ExecutableResolver::resolve((string) $command[0]);
@@ -31,7 +38,7 @@ final class SymfonyProcessRunner implements ProcessRunner
             return $this->runOnWindows($command, $timeout);
         }
 
-        $process = new Process($command);
+        $process = new Process($command, null, $this->gitEnvironment());
         $process->setTimeout($timeout);
 
         try {
@@ -136,6 +143,53 @@ final class SymfonyProcessRunner implements ProcessRunner
         $env = array_intersect_ukey($env, $_SERVER, 'strcasecmp') ?: $env;
         $fromSuperglobal = array_filter($_ENV, 'is_string');
 
-        return $fromSuperglobal + array_diff_ukey($env, $fromSuperglobal, 'strcasecmp');
+        return $this->gitEnvironment() + $fromSuperglobal + array_diff_ukey($env, $fromSuperglobal, 'strcasecmp');
+    }
+
+    /**
+     * Settings that outrank the repository's own config, and the variables that
+     * carry them. Each setting stops a command from running a program the
+     * repository names: core.fsmonitor (status), log.showSignature (log runs
+     * gpg.program), the fd:: transport next to ext::, and hooks unless the host
+     * asked for them. They travel as GIT_CONFIG_COUNT (git 2.31 or newer) after any
+     * the host already passes, so the argument list does not change. git never
+     * prompts for a password, since nothing could answer.
+     *
+     * @return array<string, string>
+     */
+    public function gitEnvironment(): array
+    {
+        $settings = [
+            ['core.fsmonitor', 'false'],
+            ['log.showSignature', 'false'],
+            ['protocol.ext.allow', 'never'],
+            ['protocol.fd.allow', 'never'],
+        ];
+        if (! $this->allowHooks) {
+            $settings[] = ['core.hooksPath', '/dev/null'];
+        }
+
+        $given = self::ambient('GIT_CONFIG_COUNT');
+        $first = $given !== null && ctype_digit($given) ? (int) $given : 0;
+        $env = [];
+        foreach ($settings as $offset => [$key, $value]) {
+            $env['GIT_CONFIG_KEY_'.($first + $offset)] = $key;
+            $env['GIT_CONFIG_VALUE_'.($first + $offset)] = $value;
+        }
+        $env['GIT_CONFIG_COUNT'] = (string) ($first + count($settings));
+        $env['GIT_TERMINAL_PROMPT'] = self::ambient('GIT_TERMINAL_PROMPT') ?? '0';
+
+        return $env;
+    }
+
+    /** A variable as the child would inherit it: Laravel's .env loader writes $_ENV. */
+    private static function ambient(string $name): ?string
+    {
+        if (isset($_ENV[$name]) && is_string($_ENV[$name])) {
+            return $_ENV[$name];
+        }
+        $value = getenv($name);
+
+        return $value === false ? null : $value;
     }
 }

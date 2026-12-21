@@ -65,6 +65,11 @@ $proposal = $repository->stage(['README.md'], propose: true);
 - **`diff()` stays inside the repository.** A ref or path that is absolute
   outside the repository directory, or climbs out of it with `..`, throws
   `InvalidArgument`.
+- **Hooks do not run, and neither does any program the repository's config
+  names** (`core.fsmonitor`, diff `textconv`, `gpg.program`). For a trusted
+  repository that needs hooks (Git LFS), pass
+  `new SymfonyProcessRunner(allowHooks: true)`. Your own `ProcessRunner` must
+  set `SymfonyProcessRunner::gitEnvironment()` itself. Needs git 2.31+.
 - **A proposal never shows a credential.** A remote URL in a proposal has its
   userinfo (http/https) or password (other schemes) removed, so replaying a
   proposal does not carry the credential. Use a named remote or a credential

@@ -695,10 +695,12 @@ test('reads run no program the repository config names', function () {
     foreach ($cases as [$key, $control, $read]) {
         $this->git($repo, ['config', $key, plant($marker).($key === 'core.fsmonitor' ? '; false' : '; cat <')]);
         $this->git($repo, $control, true);
-        if ($key === 'core.fsmonitor' && PHP_OS_FAMILY === 'Linux' && ! file_exists($marker)) {
-            // The git on GitHub's Ubuntu runners does not run the fsmonitor hook in
-            // this setup (git 2.34 under WSL does). Without a control there is
-            // nothing to measure; Windows and macOS still require it to fire.
+        if ($key === 'core.fsmonitor' && ! file_exists($marker)) {
+            // Whether plain git status runs the fsmonitor hook here depends on the
+            // git build and the index's state: it fires on a developer machine and
+            // under WSL, but not on GitHub's Ubuntu or Windows runners. Without a
+            // control there is nothing to measure, so this key is skipped there;
+            // the setting itself is asserted in the gitEnvironment test.
             $this->git($repo, ['config', '--unset', $key]);
 
             continue;

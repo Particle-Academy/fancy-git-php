@@ -39,19 +39,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the remote exactly as given. **What to do:** upgrade. A proposal built from a
   credential URL no longer replays with that credential; use a named remote or a
   git credential helper instead of a credential in the URL.
-- **A repository could make the package run programs it names in its own
-  config.** Hooks (for example `post-checkout`, `pre-push`), `core.fsmonitor`
+- **BREAKING: hooks no longer run by default. A repository could make the
+  package run programs it names in its own config.** Hooks (for example `post-checkout`, `pre-push`), `core.fsmonitor`
   during `status()`, a diff `textconv` driver during `diff()`, and
   `gpg.program` through `log.showSignature` during `log()` all ran, so opening an
-  untrusted repository was enough. `SymfonyProcessRunner` now turns these off for
+  untrusted repository was enough to run them. `SymfonyProcessRunner` now turns these off for
   every command, through `GIT_CONFIG_*` variables that outrank the repository's
   config: hooks off, `core.fsmonitor=false`, `log.showSignature=false`, and the
   `fd::` transport refused next to `ext::`. git no longer prompts for a password.
   `diff()` also passes `--no-textconv`. Needs git 2.31 or newer. **What to do:**
-  upgrade. If you rely on hooks (Git LFS does), pass
-  `new SymfonyProcessRunner(allowHooks: true)` for repositories you trust. A
+  upgrade. If you rely on hooks, pass
+  `new SymfonyProcessRunner(allowHooks: true)` for repositories you trust; with
+  Git LFS you need this, or `push()` does not upload the LFS files. A
   `ProcessRunner` of your own does not get these settings; add them yourself
-  (see `SymfonyProcessRunner::gitEnvironment()`).
+  (see `SymfonyProcessRunner::gitEnvironment()`). **Still not covered:** content
+  filters (which `status()` and `diff()` also run), `core.sshCommand`, credential helpers and a remote's
+  `uploadpack` / `receivepack`. `AGENTS.md` lists which methods run them.
 
 ### Fixed
 

@@ -65,11 +65,21 @@ $proposal = $repository->stage(['README.md'], propose: true);
 - **`diff()` stays inside the repository.** A ref or path that is absolute
   outside the repository directory, or climbs out of it with `..`, throws
   `InvalidArgument`.
-- **Hooks do not run, and neither does any program the repository's config
-  names** (`core.fsmonitor`, diff `textconv`, `gpg.program`). For a trusted
-  repository that needs hooks (Git LFS), pass
+- **Hooks do not run. Neither does `core.fsmonitor`, a diff `textconv`, or
+  `gpg.program` in `log()`.** Without hooks, `push()` does not upload
+  Git LFS files. For a trusted repository that needs hooks, pass
   `new SymfonyProcessRunner(allowHooks: true)`. Your own `ProcessRunner` must
   set `SymfonyProcessRunner::gitEnvironment()` itself. Needs git 2.31+.
+- **This does not make an untrusted repository folder safe to open.** These
+  still run programs that the repository's own config names:
+  - `filter.*` drivers, in `status()`, `diff()`, `stage()`, `checkout()` and
+    `pull()`.
+  - `core.sshCommand`, `credential.helper` and a remote's `uploadpack` /
+    `receivepack`, in `fetch()`, `pull()` and `push()`.
+
+  They are left on because Git LFS and ordinary logins use them. A clone does
+  not copy that config, but a repository folder someone gives you carries it.
+  Open such a folder only in a sandbox.
 - **A proposal never shows a credential.** A remote URL in a proposal has its
   userinfo (http/https) or password (other schemes) removed, so replaying a
   proposal does not carry the credential. Use a named remote or a credential

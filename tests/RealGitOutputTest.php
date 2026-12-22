@@ -718,6 +718,28 @@ test('reads run no program the repository config names', function () {
     }
 });
 
+/**
+ * Whether the fsmonitor control fires depends on the runner's git, so this proves
+ * the other half on every platform: a git started by the real runner reads the
+ * disabling values, not the ones the repository set.
+ */
+test('git started by the runner sees the disabling settings over the repository config', function () {
+    $repo = $this->repo('app');
+    $this->git($repo, ['config', 'core.fsmonitor', plant($this->root.'/ran')]);
+    $this->git($repo, ['config', 'core.hooksPath', $repo.'/.git/hooks']);
+    $this->git($repo, ['config', 'log.showSignature', 'true']);
+    $this->git($repo, ['config', 'protocol.fd.allow', 'always']);
+    $runner = new \FancyGit\Process\SymfonyProcessRunner;
+
+    $read = fn (string $key, $with = null) => trim(($with ?? $runner)->run(['git', '-C', $repo, 'config', '--get', $key])->stdout);
+
+    self::assertSame('false', $read('core.fsmonitor'));
+    self::assertSame('/dev/null', $read('core.hooksPath'));
+    self::assertSame('false', $read('log.showSignature'));
+    self::assertSame('never', $read('protocol.fd.allow'));
+    self::assertSame($repo.'/.git/hooks', $read('core.hooksPath', new \FancyGit\Process\SymfonyProcessRunner(allowHooks: true)));
+});
+
 test('log runs no signature program', function () {
     $repo = $this->repo('app');
     $marker = $this->root.DIRECTORY_SEPARATOR.'ran';

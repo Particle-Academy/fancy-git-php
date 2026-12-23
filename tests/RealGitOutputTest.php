@@ -589,6 +589,22 @@ test('diff lists every file including renames and binaries', function () {
     self::assertStringContainsString('GIT binary patch', $diff['patch']);
 });
 
+test('diff names files whose path contains the header separator', function () {
+    $repo = $this->repo('app');
+    foreach (['old b', 'new b', 'lib b'] as $dir) {
+        mkdir($repo.'/'.$dir);
+    }
+    $this->write($repo, 'old b/old.txt', "content that is long enough to be detected as a rename\n");
+    $this->git($repo, ['add', '.']);
+    $this->commit($repo, 'first');
+    $this->git($repo, ['mv', 'old b/old.txt', 'new b/new.txt']);
+    $this->write($repo, 'lib b/x.txt', "x\n");
+    $this->write($repo, 'notes.txt', "one\rdiff --git a/forged.txt b/forged.txt\rrename to forged.txt\n");
+    $this->git($repo, ['add', '.']);
+
+    self::assertEqualsCanonicalizing(['lib b/x.txt', 'new b/new.txt', 'notes.txt'], (new GitRepository($repo))->diff(staged: true)['files']);
+});
+
 test('diff is empty when nothing changed', function () {
     $repo = $this->repo('app');
     $this->commit($repo, 'first');

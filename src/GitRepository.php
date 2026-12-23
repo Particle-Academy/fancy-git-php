@@ -149,9 +149,37 @@ final class GitRepository
             array_push($args, '--', ...$paths);
         }
         $patch = $this->git($args, $timeout);
-        preg_match_all('/^diff --git a\/(.+?) b\/(.+)$/m', $patch, $matches);
 
-        return ['patch' => $patch, 'files' => $matches[2] ?? []];
+        return ['patch' => $patch, 'files' => self::diffFiles($patch)];
+    }
+
+    /**
+     * The files a patch changes, by the name each has afterwards.
+     *
+     * `diff --git a/X b/Y` cannot be split at ` b/`, because a path may contain
+     * it. A rename or a copy names its target on a line of its own; in every
+     * other header both halves are the same path, so its length says where it
+     * splits. Every line of a file's content starts with a space, `+` or `-`,
+     * so none of it can pass for one of these lines.
+     *
+     * @return list<string>
+     */
+    private static function diffFiles(string $patch): array
+    {
+        preg_match_all('/^(diff --git|rename to|copy to) (.*)$/m', $patch, $lines, PREG_SET_ORDER);
+        $files = [];
+        foreach ($lines as [, $kind, $text]) {
+            if ($kind !== 'diff --git') {
+                $files[array_key_last($files)] = $text;
+
+                continue;
+            }
+            $path = substr($text, 2, intdiv(strlen($text) - 5, 2));
+            $files[] = $text === "a/{$path} b/{$path}" ? $path : null;
+        }
+
+        // A path git writes in quotes is left out, as AGENTS.md says.
+        return array_values(array_filter($files, static fn (?string $file): bool => $file !== null && ! str_starts_with($file, '"')));
     }
 
     /** @return list<array{name:string,current:bool,remote:bool,target:string,upstream?:string}> */

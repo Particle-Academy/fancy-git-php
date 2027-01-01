@@ -128,7 +128,8 @@ final class GitRepository
     {
         // --date-order changes nothing in a diff, but `git diff --no-index` rejects
         // it. That keeps every call comparing inside the repository. Do not remove it.
-        $args = ['diff', '--no-ext-diff', '--binary', '--date-order'];
+        // --no-textconv: a repository's config can name a textconv program.
+        $args = ['diff', '--no-ext-diff', '--binary', '--no-textconv', '--date-order'];
         if ($staged) {
             $args[] = '--cached';
         }

@@ -6,6 +6,7 @@ namespace FancyGit\Tests;
 
 use FancyGit\Error\GitException;
 use FancyGit\GitRepository;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -532,6 +533,81 @@ final class RealGitOutputTest extends TestCase
     public function test_diff_is_empty_on_a_repository_with_no_commits(): void
     {
         self::assertSame(['patch' => '', 'files' => []], (new GitRepository($this->repo('empty')))->diff());
+    }
+
+    // ------------------------------------------------- diff() stays in the repository
+
+    /**
+     * The first two assertions are the control: they show plain git here does leave
+     * the repository, so a pass cannot come from a git that would not have.
+     */
+    #[DataProvider('directories')]
+    public function test_diff_cannot_read_files_outside_the_repository(bool $inside): void
+    {
+        $where = $this->root.DIRECTORY_SEPARATOR.'plain';
+        if ($inside) {
+            $where = $this->repo('app');
+            $this->commit($where, 'first');
+        } else {
+            mkdir($where);
+        }
+        foreach (['one', 'two'] as $name) {
+            $this->write($this->root, $name, "SECRET {$name}\n");
+        }
+        $absolute = [$this->root.DIRECTORY_SEPARATOR.'one', $this->root.DIRECTORY_SEPARATOR.'two'];
+        self::assertStringContainsString('SECRET', $this->git($where, ['diff', ...$absolute], true));
+        self::assertStringContainsString('SECRET', $this->git($where, ['diff', '--', ...$absolute], true));
+
+        $git = new GitRepository($where);
+        foreach ([$absolute, ['../one', '../two'], ['../one', '../one'], ['/dev/null', $absolute[0]]] as [$first, $second]) {
+            $calls = [
+                fn () => $git->diff($first, $second),
+                fn () => $git->diff(paths: [$first, $second]),
+                fn () => $git->diff($first, paths: [$second]),
+                fn () => $git->diff($first, $second, paths: ['.']),
+                fn () => $git->diff(paths: [$first, $second], staged: true),
+                fn () => $git->diff('HEAD', paths: [$first, $second]),
+            ];
+            foreach ($calls as $index => $call) {
+                try {
+                    $result = $call();
+                    self::fail("call {$index} with {$first} and {$second} returned: ".json_encode($result));
+                } catch (GitException $e) {
+                    self::assertStringNotContainsString('SECRET', $e->getMessage());
+                }
+            }
+        }
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function directories(): array
+    {
+        return ['repository' => [true], 'not a repository' => [false]];
+    }
+
+    public function test_diff_still_takes_paths_and_refs_inside_the_repository(): void
+    {
+        $repo = $this->repo('app');
+        mkdir($repo.DIRECTORY_SEPARATOR.'sub');
+        $this->write($repo, 'sub'.DIRECTORY_SEPARATOR.'a.txt', "one\n");
+        $this->git($repo, ['add', '.']);
+        $this->commit($repo, 'first');
+        $this->write($repo, 'sub'.DIRECTORY_SEPARATOR.'a.txt', "two\n");
+        $git = new GitRepository($repo);
+
+        self::assertSame(['sub/a.txt'], $git->diff(paths: ['sub/a.txt'])['files']);
+        self::assertSame(['sub/a.txt'], $git->diff(paths: ['sub/../sub/a.txt'])['files']);
+        self::assertSame(['sub/a.txt'], $git->diff(paths: [$repo.DIRECTORY_SEPARATOR.'sub'.DIRECTORY_SEPARATOR.'a.txt'])['files']);
+        self::assertSame(['sub/a.txt'], $git->diff('HEAD', paths: ['.'])['files']);
+    }
+
+    public function test_diff_puts_every_path_after_a_double_dash(): void
+    {
+        $runner = new StubProcessRunner(['']);
+        (new GitRepository('.', $runner))->diff('HEAD', paths: ['--output=pwned']);
+
+        $call = $runner->calls[0];
+        self::assertLessThan(array_search('--output=pwned', $call, true), array_search('--', $call, true));
     }
 
     // -------------------------------------------------------------- helpers

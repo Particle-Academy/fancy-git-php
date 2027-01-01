@@ -78,6 +78,38 @@ final class GitRepositoryTest extends TestCase
         self::assertSame('untracked', $status->files[1]->worktree);
     }
 
+    public function test_a_proposal_never_echoes_a_credential_in_a_remote(): void
+    {
+        $secret = 'hunter2-not-a-shape';
+        $runner = new StubProcessRunner;
+        $repo = new GitRepository('.', $runner);
+
+        $remotes = [
+            "https://user:{$secret}@example.com/a/b.git" => 'https://example.com/a/b.git',
+            "HTTPS://{$secret}@example.com/a/b.git" => 'HTTPS://example.com/a/b.git',
+            "https://user:{$secret}@proxy@example.com/a" => 'https://example.com/a',
+            "ssh://git:{$secret}@example.com/a/b" => 'ssh://git@example.com/a/b',
+            "https://example.com/a?access_token={$secret}" => 'https://example.com/a?access_token=[REDACTED]',
+        ];
+        foreach ($remotes as $remote => $shown) {
+            foreach ([
+                $repo->fetch($remote, propose: true),
+                $repo->pull($remote, 'main', propose: true),
+                $repo->push($remote, 'main', propose: true),
+            ] as $proposal) {
+                $json = (string) json_encode($proposal, JSON_UNESCAPED_SLASHES);
+                self::assertStringNotContainsString($secret, $json);
+                self::assertSame($shown, $proposal?->arguments['remote']);
+            }
+        }
+
+        foreach (['origin', 'https://example.com:8080/a/b.git', 'ssh://git@example.com:22/a/b', 'git@example.com:a/b.git', '../peer'] as $remote) {
+            self::assertSame($remote, $repo->fetch($remote, propose: true)?->arguments['remote']);
+            self::assertSame("Fetch {$remote}", $repo->fetch($remote, propose: true)?->summary);
+        }
+        self::assertSame([], $runner->calls);
+    }
+
     public function test_proposal_mode_does_not_execute_git(): void
     {
         $runner = new StubProcessRunner;

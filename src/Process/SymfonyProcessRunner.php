@@ -24,6 +24,19 @@ final class SymfonyProcessRunner implements ProcessRunner
     private const WINDOWS_NULL = 'NUL';
 
     /**
+     * Every hook event git runs. core.hooksPath covers hook files only, and git 2.54
+     * and newer also take hooks from config, so each event is switched off by name.
+     * Git versions without that switch ignore it.
+     */
+    private const HOOK_EVENTS = [
+        'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
+        'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout',
+        'post-merge', 'pre-push', 'pre-receive', 'update', 'proc-receive', 'post-receive',
+        'post-update', 'reference-transaction', 'push-to-checkout', 'pre-auto-gc', 'post-rewrite',
+        'post-index-change',
+    ];
+
+    /**
      * @param  bool  $allowHooks  run the repository's hooks. Off by default, because a
      *                            hook is a program the repository itself names. Git LFS
      *                            needs them; turn them on only for a repository you trust.
@@ -167,6 +180,9 @@ final class SymfonyProcessRunner implements ProcessRunner
         ];
         if (! $this->allowHooks) {
             $settings[] = ['core.hooksPath', '/dev/null'];
+            foreach (self::HOOK_EVENTS as $event) {
+                $settings[] = ["hook.{$event}.enabled", 'false'];
+            }
         }
 
         $given = self::ambient('GIT_CONFIG_COUNT');

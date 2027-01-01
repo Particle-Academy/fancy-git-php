@@ -21,12 +21,15 @@ adapter packages.
 Hooks are off by default, because a hook is a program the repository itself names.
 For a repository you trust that needs them (Git LFS does, to upload files on
 `push()`), give `GitRepository` a `new SymfonyProcessRunner(allowHooks: true)`.
-`SymfonyProcessRunner` also turns off `core.fsmonitor`, `log.showSignature`, the `ext::` and `fd::`
-transports and password prompts. It needs git 2.31 or newer. A `ProcessRunner` of
-your own gets none of this: set `core.hooksPath=/dev/null`,
-`core.fsmonitor=false`, `log.showSignature=false`, `protocol.ext.allow=never` and
-`protocol.fd.allow=never` through git's `GIT_CONFIG_COUNT` variables, and
-`GIT_TERMINAL_PROMPT=0`.
+`SymfonyProcessRunner` also turns off `core.fsmonitor`, `log.showSignature`, the `ext::`
+and `fd::` transports and password prompts. It needs git 2.31 or newer. Hooks set in
+git config, which git takes from 2.54 on, are switched off by git's
+`hook.<event>.enabled` setting; 2.54 itself may not have it, so use a newer one.
+
+A `ProcessRunner` of your own gets none of this. Set `core.hooksPath=/dev/null`,
+`hook.<event>.enabled=false` for each hook event, `core.fsmonitor=false`,
+`log.showSignature=false`, `protocol.ext.allow=never` and `protocol.fd.allow=never`
+through git's `GIT_CONFIG_COUNT` variables, and `GIT_TERMINAL_PROMPT=0`.
 
 This does not make a repository folder from someone else safe to open. Programs its
 config names for content filters (in `status()`, `diff()`, `stage()`, `checkout()`

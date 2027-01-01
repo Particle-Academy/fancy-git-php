@@ -131,7 +131,9 @@ final class GitRepository
         // the repository, which would make this method a way to read any file on the
         // machine, so the option pins every call to the repository.
         // --no-textconv: a repository's config can name a textconv program.
-        $args = ['diff', '--no-ext-diff', '--binary', '--no-textconv', '--date-order'];
+        // --submodule=short: git's default. The inline format starts a second git
+        // in the submodule, which these options do not reach.
+        $args = ['diff', '--no-ext-diff', '--binary', '--no-textconv', '--submodule=short', '--date-order'];
         if ($staged) {
             $args[] = '--cached';
         }

@@ -810,6 +810,55 @@ test('hooks do not run', function () {
     self::assertFileDoesNotExist($push);
 });
 
+test('hooks set in config do not run', function () {
+    $repo = $this->repo('app');
+    $this->commit($repo, 'first');
+    $marker = $this->root.DIRECTORY_SEPARATOR.'ran';
+    $this->git($repo, ['config', 'hook.mine.event', 'post-checkout']);
+    $this->git($repo, ['config', 'hook.mine.command', plant($marker)]);
+    foreach (['one', 'two', 'three', 'four'] as $branch) {
+        $this->git($repo, ['branch', $branch]);
+    }
+    $this->git($repo, ['checkout', '-q', 'one']);
+    if (! file_exists($marker)) {
+        self::markTestSkipped('This git does not take hooks from config.');
+    }
+    unlink($marker);
+    $this->git($repo, ['-c', 'hook.post-checkout.enabled=false', 'checkout', '-q', 'two']);
+    if (file_exists($marker)) {
+        self::markTestSkipped('This git has no switch for a hook event.');
+    }
+
+    (new GitRepository($repo))->checkout('three');
+    self::assertFileDoesNotExist($marker);
+
+    (new GitRepository($repo, new \FancyGit\Process\SymfonyProcessRunner(allowHooks: true)))->checkout('four');
+    self::assertFileExists($marker);
+});
+
+test('diff runs no program a submodule config names', function () {
+    $library = $this->repo('library');
+    $this->write($library, 'a.txt', "1\n");
+    $this->git($library, ['add', '.']);
+    $this->commit($library, 'first');
+    $repo = $this->repo('app');
+    $this->git($repo, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', $library, 'library']);
+    $this->commit($repo, 'first');
+    $submodule = $repo.DIRECTORY_SEPARATOR.'library';
+    $this->write($submodule, 'a.txt', "2\n");
+    $this->git($submodule, ['add', '.']);
+    $this->commit($submodule, 'second');
+    $marker = $this->root.DIRECTORY_SEPARATOR.'ran';
+    $this->git($submodule, ['config', 'diff.external', plant($marker).'; true']);
+    $this->git($repo, ['config', 'diff.submodule', 'diff']);
+    $this->git($repo, ['diff', '--no-ext-diff', '--no-textconv'], true);
+    self::assertFileExists($marker, 'the control did not fire');
+    unlink($marker);
+
+    self::assertSame(['library'], (new GitRepository($repo))->diff()['files']);
+    self::assertFileDoesNotExist($marker);
+});
+
 test('hooks run when the host asks for them', function () {
     $repo = $this->repo('app');
     $this->commit($repo, 'first');
@@ -846,7 +895,7 @@ test('the runner adds its settings after the ones the host already passes', func
         $pairs[$env["GIT_CONFIG_KEY_{$i}"]] = $env["GIT_CONFIG_VALUE_{$i}"];
     }
 
-    self::assertSame('6', $env['GIT_CONFIG_COUNT']);
+    self::assertSame('28', $env['GIT_CONFIG_COUNT']);
     self::assertArrayNotHasKey('GIT_CONFIG_KEY_0', $env);
     self::assertSame([
         'core.fsmonitor' => 'false',
@@ -854,9 +903,33 @@ test('the runner adds its settings after the ones the host already passes', func
         'protocol.ext.allow' => 'never',
         'protocol.fd.allow' => 'never',
         'core.hooksPath' => '/dev/null',
+        'hook.applypatch-msg.enabled' => 'false',
+        'hook.pre-applypatch.enabled' => 'false',
+        'hook.post-applypatch.enabled' => 'false',
+        'hook.pre-commit.enabled' => 'false',
+        'hook.pre-merge-commit.enabled' => 'false',
+        'hook.prepare-commit-msg.enabled' => 'false',
+        'hook.commit-msg.enabled' => 'false',
+        'hook.post-commit.enabled' => 'false',
+        'hook.pre-rebase.enabled' => 'false',
+        'hook.post-checkout.enabled' => 'false',
+        'hook.post-merge.enabled' => 'false',
+        'hook.pre-push.enabled' => 'false',
+        'hook.pre-receive.enabled' => 'false',
+        'hook.update.enabled' => 'false',
+        'hook.proc-receive.enabled' => 'false',
+        'hook.post-receive.enabled' => 'false',
+        'hook.post-update.enabled' => 'false',
+        'hook.reference-transaction.enabled' => 'false',
+        'hook.push-to-checkout.enabled' => 'false',
+        'hook.pre-auto-gc.enabled' => 'false',
+        'hook.post-rewrite.enabled' => 'false',
+        'hook.post-index-change.enabled' => 'false',
     ], $pairs);
     self::assertSame('0', $env['GIT_TERMINAL_PROMPT']);
-    self::assertNotContains('core.hooksPath', (new \FancyGit\Process\SymfonyProcessRunner(allowHooks: true))->gitEnvironment());
+    $allowed = (new \FancyGit\Process\SymfonyProcessRunner(allowHooks: true))->gitEnvironment();
+    self::assertSame('5', $allowed['GIT_CONFIG_COUNT']);
+    self::assertNotContains('core.hooksPath', $allowed);
 });
 
 test('diff asks git not to run textconv', function () {
